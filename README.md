@@ -15,7 +15,7 @@ Nine filter modes translate declarative search payloads into Prisma queries. Eac
 | Mode | Description | String | Int/Float/Decimal | DateTime | Boolean | Enum | Relation |
 |------|-------------|--------|-------------------|----------|---------|------|----------|
 | `EQ` | Equals / Matches | `contains` + insensitive; array → `in` | `equals`; array → `in` | Date-only (`YYYY-MM-DD`) covers the whole UTC day; otherwise `equals` | `equals` | `equals`; array → `in` | to-many: `some.<id>.in`; to-one: `is.<key>.in` |
-| `EX` | Excludes / Not match | `not.contains` (case-sensitive) | `not.equals` | Date-only excludes the whole day; otherwise `not.equals` | `not.equals` | `not.equals`; array → `not.in` | to-many: `none.<id>.in`; to-one: `isNot.<key>.in` |
+| `EX` | Excludes / Not match | `not.contains` (case-sensitive) | `not.equals` | Date-only excludes the whole day (where-level `NOT`); otherwise `not.equals` | `not.equals` | `not.equals`; array → `not.in` | to-many: `none.<id>.in`; to-one: `isNot.<key>.in` |
 | `LT` | Less than | — | `<` | `<` Date | — | — | 400 |
 | `LTE` | Less than or equal | — | `<=` | `<=` Date | — | — | 400 |
 | `GT` | Greater than | — | `>` | `>` Date | — | — | 400 |
@@ -24,7 +24,7 @@ Nine filter modes translate declarative search payloads into Prisma queries. Eac
 | `NEM` | Not empty / Not null | `not: null` | `not: null` | `not: null` | `not: null` | `not: null` | to-many: `some: {}`; optional to-one: `isNot: null` |
 | `RG` | Range | — | `gte` + `lte` | `gte` start + `<` (end+1 day) | — | — | 400 |
 
-Relation filters are recognised from the schema (`kind: 'object'`); the `isRelation` flag is accepted but no longer needed. A to-one relation matches on the column it references (`relationToFields`, usually `id`), and ids are coerced to that column's type. `EM` on a required column or relation matches nothing and `NEM` matches everything, so `null` never reaches Prisma for a non-nullable field.
+Relation filters are recognised from the schema (`kind: 'object'`); the `isRelation` flag is accepted but no longer needed. A to-one relation matches on the column it references (`relationToFields`, usually `id`), and ids are coerced to that column's type. `EM` on a required column or relation matches nothing and `NEM` matches everything, so `null` never reaches Prisma for a non-nullable field. A group whose filters are all "no constraint" (such as `NEM` on a required column) matches every row, so the whole search does; an empty condition is never sent inside `OR`, where Prisma 7 would match nothing.
 
 A malformed filter is the caller's mistake and throws `BadRequest` (HTTP 400) before Prisma sees it: an unknown field or mode, a value that is not a number / date / boolean, an enum value the schema does not have (the message lists the allowed values), a range mode on a relation, or any filter on a `Json` column. Before 2.4.9 these surfaced as Prisma validation errors, i.e. HTTP 500 — and every to-one relation filter did too, because it was sent as `some`.
 

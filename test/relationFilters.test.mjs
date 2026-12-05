@@ -125,9 +125,38 @@ test('a date-only EQ covers the whole UTC day; EX excludes the whole day', async
 	assert.deepEqual(await whereFor('Member', { createdAt: { mode: 'EQ', value: '2026-12-05' } }), {
 		createdAt: { gte: new Date('2026-12-05T00:00:00Z'), lt: new Date('2026-12-06T00:00:00Z') }
 	});
+	// Not `createdAt: { not: { gte, lt } }`: Prisma 7 negates each key of `not` separately, which matches no row.
 	assert.deepEqual(await whereFor('Member', { createdAt: { mode: 'EX', value: '2026-12-05' } }), {
-		createdAt: { not: { gte: new Date('2026-12-05T00:00:00Z'), lt: new Date('2026-12-06T00:00:00Z') } }
+		NOT: [{ createdAt: { gte: new Date('2026-12-05T00:00:00Z'), lt: new Date('2026-12-06T00:00:00Z') } }]
 	});
+});
+
+test('whole-day EX on two date fields of one group stacks both ranges, next to the other filters', async () => {
+	const where = await whereFor('Member', {
+		email: { mode: 'EQ', value: 'a' },
+		createdAt: { mode: 'EX', value: '2026-12-05' },
+		deletedAt: { mode: 'EX', value: '2026-12-01' }
+	});
+	assert.deepEqual(where, {
+		email: { contains: 'a', mode: 'insensitive' },
+		NOT: [
+			{ createdAt: { gte: new Date('2026-12-05T00:00:00Z'), lt: new Date('2026-12-06T00:00:00Z') } },
+			{ deletedAt: { gte: new Date('2026-12-01T00:00:00Z'), lt: new Date('2026-12-02T00:00:00Z') } }
+		]
+	});
+});
+
+test('no `not` object with more than one key is ever sent', async () => {
+	const modes = { createdAt: ['EX', '2026-12-05'], age: ['EX', '3'], email: ['EX', 'a'], status: ['EX', ['ACTIVE']], deletedAt: ['EX', '2026-12-05T10:00:00Z'] };
+	for (const [field, [mode, value]] of Object.entries(modes)) {
+		const where = await whereFor('Member', { [field]: { mode, value } });
+		JSON.stringify(where, (key, v) => {
+			if (key === 'not' && v && typeof v === 'object' && !Array.isArray(v)) {
+				assert.ok(Object.keys(v).length <= 1, `${field} ${mode}: multi-key not ${JSON.stringify(v)}`);
+			}
+			return v;
+		});
+	}
 });
 
 test('a date range ends at the start of the day after the end date', async () => {
@@ -167,6 +196,42 @@ test('EM/NEM on a nullable column use null; on a required column they never send
 
 test('a scalar filter flagged isRelation (e.g. a `userId` filterField) stays a scalar `in`', async () => {
 	assert.deepEqual(await whereFor('Member', { countryId: { mode: 'EQ', value: [4, 5], isRelation: true } }), { countryId: { in: [4, 5] } });
+});
+
+// ── OR groups ───────────────────────────────────────────────────────────────
+
+async function whereForGroups(model, groups) {
+	const { service, calls } = await makeService(`${model}Model`, model.charAt(0).toLowerCase() + model.slice(1));
+	await service.getAll({ filters: groups, fields: ['id'], orderBy: { id: 'desc' }, offset: 0, limit: 10 });
+	return calls[0].where;
+}
+
+test('groups are ORed; an empty placeholder group is skipped', async () => {
+	assert.deepEqual(await whereForGroups('Member', [{}, { age: { mode: 'GT', value: 3 } }, { name: { mode: 'EM', value: null } }]), {
+		OR: [{ age: { gt: 3 } }, { name: null }]
+	});
+	assert.deepEqual(await whereForGroups('Member', [{}]), {});
+});
+
+test('a group that matches every row widens the whole search, and never becomes `OR: [{}]`', async () => {
+	// NEM on a required column is "no constraint". Dropping just that group would narrow
+	// `everything OR age > 3` down to `age > 3`; sending `{}` inside OR matches nothing in Prisma 7.
+	assert.deepEqual(
+		await whereForGroups('Member', [{ age: { mode: 'GT', value: 3 } }, { createdAt: { mode: 'NEM', value: null } }]),
+		{}
+	);
+});
+
+test('a bad filter in a later group is a 400 even when an earlier group matches every row', async () => {
+	const { service, calls } = await makeService('MemberModel', 'member');
+	await assert.rejects(
+		() => service.getAll({
+			filters: [{ createdAt: { mode: 'NEM', value: null } }, { age: { mode: 'EQ', value: 'x' } }],
+			fields: ['id'], orderBy: { id: 'desc' }, offset: 0, limit: 10
+		}),
+		(err) => err.status === 400 && /"x" is not a number/.test(err.message)
+	);
+	assert.equal(calls.length, 0);
 });
 
 // ── malformed filters are 400s ──────────────────────────────────────────────

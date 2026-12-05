@@ -255,12 +255,18 @@ export class BaseService<T, M> implements OnInit, IBaseService<M> {
 		}, {});
 	}
 
+	/**
+	 * Groups are ORed. A group with no filters in it is a placeholder and is skipped. A group whose
+	 * filters all mean "no constraint" (NEM on a required column) matches every row, so the whole OR
+	 * does: the where is dropped. Never send `{}` inside `OR` — Prisma 7 matches no row for `OR: [{}]`.
+	 */
 	protected filtersToPrismaOrCondition(filters: SearchFilterRecord[]): Record<string, any> {
-		if (!filters?.length) return {};
-		const orGroups = filters
-			.map((f) => this.modeToPrismaFilter(f))
-			.filter((g) => g && Object.keys(g).length > 0);
-		return orGroups.length > 0 ? { OR: orGroups } : {};
+		// Translate every group first, so a bad filter in a later group is still a 400.
+		const orGroups = (filters ?? [])
+			.filter((group) => group && Object.keys(group).length > 0)
+			.map((group) => this.modeToPrismaFilter(group));
+		if (orGroups.length === 0 || orGroups.some((where) => Object.keys(where).length === 0)) return {};
+		return { OR: orGroups };
 	}
 
 	async getAll({ filters, offset, limit, fields, orderBy, countTotal = true }: SearchParams) {

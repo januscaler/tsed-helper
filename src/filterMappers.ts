@@ -174,7 +174,10 @@ function exMapper(out: Record<string, any>, value: any, fieldName: string, field
 	}
 	if (fieldInfo.type === 'DateTime' && typeof value === 'string' && DATE_ONLY.test(value)) {
 		toDate(value, fieldName);
-		_.set(out, `${fieldName}.not`, dayRange(value));
+		// Not `{ [field]: { not: { gte, lt } } }`: Prisma 7 negates each key of a `not` object
+		// on its own (NOT >= start AND NOT < end), which matches no row at all. A where-level
+		// `NOT` negates the whole range. It is a list so EX dates on several fields of one group stack.
+		out.NOT = [...(out.NOT ?? []), { [fieldName]: dayRange(value) }];
 		return;
 	}
 	const operand = coerceFilterOperand(value, fieldName, fieldInfo, ctx);
