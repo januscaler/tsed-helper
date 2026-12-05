@@ -1,0 +1,58 @@
+// Fixture for relationFilters.test.mjs.
+//
+// Mirrors the Voxmin admin models that 500'd on 2026-12-05: `CreditAccount.currency` is a
+// required to-one relation, `Member.country` an optional to-one, `Member.roles` a to-many,
+// and `Member.status` an enum.
+
+datasource db {
+  provider     = "postgresql"
+  relationMode = "prisma"
+}
+
+enum MemberStatus {
+  ACTIVE
+  BANNED
+}
+
+model Currency {
+  id       Int             @id @default(autoincrement())
+  code     String          @unique
+  accounts CreditAccount[]
+  members  Member[]
+}
+
+model Country {
+  id      Int      @id @default(autoincrement())
+  isoCode String   @unique
+  members Member[]
+}
+
+model Role {
+  id      Int      @id @default(autoincrement())
+  name    String   @unique
+  members Member[]
+}
+
+model CreditAccount {
+  id         Int      @id @default(autoincrement())
+  balance    Decimal
+  currencyId Int
+  currency   Currency @relation(fields: [currencyId], references: [id])
+}
+
+model Member {
+  id          Int          @id @default(autoincrement())
+  email       String       @unique
+  name        String?
+  age         Int?
+  isVerified  Boolean      @default(false)
+  status      MemberStatus @default(ACTIVE)
+  settings    Json?
+  createdAt   DateTime     @default(now())
+  deletedAt   DateTime?
+  countryId   Int?
+  country     Country?     @relation(fields: [countryId], references: [id])
+  currencyCode String?
+  currency    Currency?    @relation(fields: [currencyCode], references: [code])
+  roles       Role[]
+}

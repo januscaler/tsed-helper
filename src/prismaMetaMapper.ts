@@ -43,9 +43,11 @@ export class PrismaMetaMapper {
 
     static relativePrismaFilePath: string = "./prisma/schema.prisma"
     private static cache: Record<string, PrismaMapperEntity> | null = null;
+    private static enumCache: Record<string, string[]> | null = null;
 
     static invalidateCache() {
         PrismaMetaMapper.cache = null;
+        PrismaMetaMapper.enumCache = null;
     }
 
     static normalizeEntityName(entityName: string) {
@@ -82,10 +84,24 @@ export class PrismaMetaMapper {
 
     static async getTablesInfo() {
         if (PrismaMetaMapper.cache) return PrismaMetaMapper.cache;
+        await this.loadDatamodel()
+        return PrismaMetaMapper.cache;
+    }
+
+    /** Enum name → its values, e.g. `{ JobStatus: ['PENDING', 'SUCCEEDED', …] }`. */
+    static async getEnumsInfo() {
+        if (PrismaMetaMapper.enumCache) return PrismaMetaMapper.enumCache;
+        await this.loadDatamodel()
+        return PrismaMetaMapper.enumCache;
+    }
+
+    private static async loadDatamodel() {
         const dmmf = await this.getDMMF()
         PrismaMetaMapper.cache = _.transform(dmmf.datamodel.models, (finalInfoMap, value) => {
             finalInfoMap[value.name] = value
         }, {}) as Record<string, PrismaMapperEntity>;
-        return PrismaMetaMapper.cache;
+        PrismaMetaMapper.enumCache = _.transform(dmmf.datamodel.enums ?? [], (enums, value) => {
+            enums[value.name] = value.values.map((v) => v.name)
+        }, {}) as Record<string, string[]>;
     }
 }
