@@ -6,7 +6,7 @@ import { Subject } from 'rxjs';
 import { PrismaMapperEntity, PrismaMapperEntityField, PrismaMetaMapper } from './prismaMetaMapper.js'
 import { Generics } from '@tsed/schema';
 import { SearchFilterRecord } from './types.js';
-import { filterMappers } from './filterMappers.js';
+import { filterMappers, type FilterContext } from './filterMappers.js';
 import { buildPayloadWithRelations } from './relationPayload.js';
 import {
 	splitSearchParams,
@@ -50,6 +50,7 @@ export class BaseService<T, M> implements OnInit, IBaseService<M> {
 
 	public prismaFilePath: string
 	tablesInfo: Record<string, PrismaMapperEntity> = {}
+	enumsInfo: Record<string, string[]> = {}
 
 	computedFields: ComputedFieldDefinition[] = [];
 
@@ -117,6 +118,7 @@ export class BaseService<T, M> implements OnInit, IBaseService<M> {
 	async $onInit(): Promise<any> {
 		PrismaMetaMapper.relativePrismaFilePath = this.prismaFilePath
 		this.tablesInfo = await PrismaMetaMapper.getTablesInfo()
+		this.enumsInfo = await PrismaMetaMapper.getEnumsInfo()
 	}
 
 	async update(id: number, data: any, { relationOperation, relationvalueMapper }: UpdateRelationMapper = { relationOperation: 'set' }, tx?: any) {
@@ -224,13 +226,32 @@ export class BaseService<T, M> implements OnInit, IBaseService<M> {
 		);
 	}
 
+	/** Schema facts the filter mappers need for one field: enum values, and the key a relation filter matches on. */
+	protected filterContext(fieldInfo: PrismaMapperEntityField): FilterContext {
+		if (fieldInfo.kind === 'enum') return { enumValues: this.enumsInfo[fieldInfo.type] };
+		if (fieldInfo.kind !== 'object') return {};
+		const related = this.tablesInfo[fieldInfo.type];
+		const keyField = (!fieldInfo.isList && fieldInfo.relationToFields?.[0])
+			|| related?.fields.find((f) => f.isId)?.name
+			|| related?.primaryKey?.fields?.[0]
+			|| 'id';
+		const keyType = related?.fields.find((f) => f.name === keyField)?.type;
+		return { relatedKeyField: keyField, relatedKeyType: keyType };
+	}
+
+	/**
+	 * Translate one filter group. A malformed filter (unknown field or mode, a value of the wrong type,
+	 * an enum value the schema does not have) is the caller's mistake: it throws `BadRequest`, never
+	 * reaching Prisma, whose validation error would surface as an opaque 500.
+	 */
 	protected modeToPrismaFilter(filters: SearchFilterRecord): Record<string, any> {
 		return _.transform(filters, (out: Record<string, any>, filter, fieldName) => {
+			if (!filter || typeof filter !== 'object') throw new BadRequest(`Invalid filter on "${fieldName}": expected { mode, value }.`);
 			const mapper = filterMappers[filter.mode];
-			if (!mapper) throw new Error(`Unsupported filter mode: ${filter.mode}`);
+			if (!mapper) throw new BadRequest(`Invalid filter on "${fieldName}": unsupported mode ${JSON.stringify(filter.mode)}. Use one of ${Object.keys(filterMappers).join(', ')}.`);
 			const fieldInfo = this.currentModelFieldsMapping[fieldName];
-			if (!fieldInfo) throw new Error(`Unknown field "${fieldName}" on ${this.modelName}. Register as computedField or fix the filter.`);
-			mapper(out, filter.value, fieldName, fieldInfo, filter.isRelation ?? false);
+			if (!fieldInfo) throw new BadRequest(`Invalid filter: ${this.currentModelInfo?.name ?? this.modelName} has no field named "${fieldName}".`);
+			mapper(out, filter.value, fieldName, fieldInfo, filter.isRelation ?? false, this.filterContext(fieldInfo));
 		}, {});
 	}
 
